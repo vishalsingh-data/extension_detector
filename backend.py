@@ -14,7 +14,12 @@ app = FastAPI()
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000"],
+    allow_origins=[
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+        "http://localhost:3001",
+        "http://127.0.0.1:3001",
+    ],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -155,23 +160,32 @@ def run_scan(extension_path, extension_name):
         "extension_name": extension_name,
     }
 
-@app.post("/scan-zip")
-async def scan_zip(file: UploadFile = File(...)):
+from typing import List
+
+@app.post("/scan-folder")
+async def scan_folder(files: List[UploadFile] = File(...)):
     tmp_dir = tempfile.mkdtemp()
     try:
-        zip_path = os.path.join(tmp_dir, file.filename)
-        with open(zip_path, 'wb') as f:
-            content = await file.read()
-            f.write(content)
         extract_dir = os.path.join(tmp_dir, "extracted")
         os.makedirs(extract_dir)
-        with zipfile.ZipFile(zip_path, 'r') as z:
-            z.extractall(extract_dir)
-        extension_name = file.filename.replace('.zip', '').replace('.crx', '')
+        
+        extension_name = "Dropped Folder"
+        
+        for file in files:
+            # Create subdirectories if the filename contains paths
+            file_path = os.path.join(extract_dir, file.filename)
+            os.makedirs(os.path.dirname(file_path), exist_ok=True)
+            
+            with open(file_path, 'wb') as f:
+                content = await file.read()
+                f.write(content)
+            
+            # Use the top-level directory name as extension name if possible
+            if "/" in file.filename:
+                extension_name = file.filename.split("/")[0]
+
         result = run_scan(extract_dir, extension_name)
         return result
-    except zipfile.BadZipFile:
-        return {"error": "Invalid zip file. Please upload a valid .zip or .crx extension file."}
     except Exception as e:
         return {"error": f"Scan failed: {str(e)}"}
     finally:

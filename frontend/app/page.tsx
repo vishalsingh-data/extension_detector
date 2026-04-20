@@ -21,37 +21,72 @@ export default function Home() {
   const [dragging, setDragging] = useState(false);
   const [fileName, setFileName] = useState("");
 
-  const scanFile = async (file: File) => {
+  const scanFiles = async (files: File[]) => {
     setLoading(true);
     setError("");
     setResult(null);
-    setFileName(file.name);
+    if (files.length > 0) setFileName(files.length > 1 ? "Folder Scan" : files[0].name);
+    
     const formData = new FormData();
-    formData.append("file", file);
+    files.forEach((file) => {
+      // Use webkitRelativePath if available, otherwise just file name
+      const path = (file as any).webkitRelativePath || file.name;
+      formData.append("files", file, path);
+    });
+
     try {
-      const res = await fetch("http://localhost:8000/scan-zip", {
+      // Using 127.0.0.1 to avoid localhost DNS issues on Windows
+      const res = await fetch("http://127.0.0.1:8000/scan-folder", {
         method: "POST",
         body: formData,
       });
       const data = await res.json();
       if (data.error) setError(data.error);
       else setResult(data);
-    } catch {
-      setError("Cannot connect to backend. Make sure backend.py is running.");
+    } catch (err) {
+      console.error("Scan error:", err);
+      setError("Cannot connect to backend. Make sure backend.py is running on port 8000.");
     }
     setLoading(false);
   };
 
-  const onDrop = useCallback((e: React.DragEvent) => {
+  const onDrop = useCallback(async (e: React.DragEvent) => {
     e.preventDefault();
     setDragging(false);
-    const file = e.dataTransfer.files[0];
-    if (file) scanFile(file);
+    
+    const items = e.dataTransfer.items;
+    if (!items) return;
+
+    const files: File[] = [];
+    const traverse = async (entry: any, path = "") => {
+      if (entry.isFile) {
+        const file = await new Promise<File>((resolve) => entry.file(resolve));
+        Object.defineProperty(file, 'webkitRelativePath', {
+          value: path + file.name
+        });
+        files.push(file);
+      } else if (entry.isDirectory) {
+        const reader = entry.createReader();
+        const entries: any[] = await new Promise((resolve) => reader.readEntries(resolve));
+        for (const child of entries) {
+          await traverse(child, path + entry.name + "/");
+        }
+      }
+    };
+
+    const promises = [];
+    for (let i = 0; i < items.length; i++) {
+      const entry = items[i].webkitGetAsEntry();
+      if (entry) promises.push(traverse(entry));
+    }
+
+    await Promise.all(promises);
+    if (files.length > 0) scanFiles(files);
   }, []);
 
   const onFileInput = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) scanFile(file);
+    const files = e.target.files;
+    if (files && files.length > 0) scanFiles(Array.from(files));
   };
 
   const getRiskColor = (score: number) =>
