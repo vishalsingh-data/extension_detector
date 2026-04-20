@@ -9,6 +9,8 @@ import json
 import zipfile
 import shutil
 import tempfile
+import pickle
+import pandas as pd
 
 app = FastAPI()
 
@@ -25,7 +27,14 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# JS malware model (original - untouched)
 model = joblib.load("malicious_extension_model.pkl")
+
+# Memory forensics model (new)
+with open("memory_model.pkl", "rb") as f:
+    memory_model = pickle.load(f)
+with open("memory_model_columns.pkl", "rb") as f:
+    memory_model_columns = pickle.load(f)
 
 DANGEROUS_PERMISSIONS = [
     "tabs", "cookies", "webRequest", "webRequestBlocking",
@@ -141,6 +150,37 @@ def extract_features(extension_path):
 
     return features, warnings, dangerous_found, js_files_found, suspicious_patterns_found
 
+def run_memory_scan(extension_path: str) -> dict:
+    """Scan for CSV memory dump files inside the extension folder."""
+    try:
+        csv_files = []
+        for root, dirs, files in os.walk(extension_path):
+            for fname in files:
+                if fname.endswith('.csv'):
+                    csv_files.append(os.path.join(root, fname))
+
+        if not csv_files:
+            return {
+                "memory_result": "not_scanned",
+                "memory_note": "No CSV memory dump found in upload"
+            }
+
+        # Use first CSV found
+        df = pd.read_csv(csv_files[0])
+        df = df.reindex(columns=memory_model_columns, fill_value=0)
+        preds = memory_model.predict(df)
+        malicious_count = int(sum(preds))
+        total = len(preds)
+
+        return {
+            "memory_result": "MALICIOUS" if malicious_count > 0 else "BENIGN",
+            "memory_malicious_rows": malicious_count,
+            "memory_total_rows": total,
+            "memory_file_scanned": os.path.basename(csv_files[0])
+        }
+    except Exception as e:
+        return {"memory_result": "error", "memory_error": str(e)}
+
 def run_scan(extension_path, extension_name):
     features, warnings, dangerous_perms, js_files, suspicious_patterns = extract_features(extension_path)
     features_padded = np.zeros((1, 78))
@@ -148,7 +188,8 @@ def run_scan(extension_path, extension_name):
     prediction = int(model.predict(features_padded)[0])
     proba = model.predict_proba(features_padded)[0]
     risk_score = int(proba[1] * 100)
-    return {
+
+    result = {
         "verdict": "MALICIOUS" if prediction == 1 else "BENIGN",
         "risk_score": risk_score,
         "confidence_benign": round(float(proba[0]) * 100, 1),
@@ -159,6 +200,11 @@ def run_scan(extension_path, extension_name):
         "warnings": warnings,
         "extension_name": extension_name,
     }
+
+    # Merge memory scan results
+    result.update(run_memory_scan(extension_path))
+
+    return result
 
 from typing import List
 

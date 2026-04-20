@@ -11,6 +11,12 @@ interface ScanResult {
   suspicious_patterns: { pattern: string; count: number }[];
   warnings: string[];
   extension_name: string;
+  memory_result?: string;
+  memory_malicious_rows?: number;
+  memory_total_rows?: number;
+  memory_file_scanned?: string;
+  memory_note?: string;
+  memory_error?: string;
   error?: string;
 }
 
@@ -29,13 +35,11 @@ export default function Home() {
     
     const formData = new FormData();
     files.forEach((file) => {
-      // Use webkitRelativePath if available, otherwise just file name
       const path = (file as any).webkitRelativePath || file.name;
       formData.append("files", file, path);
     });
 
     try {
-      // Using 127.0.0.1 to avoid localhost DNS issues on Windows
       const res = await fetch("http://127.0.0.1:8000/scan-folder", {
         method: "POST",
         body: formData,
@@ -94,6 +98,12 @@ export default function Home() {
 
   const getRiskLabel = (score: number) =>
     score >= 70 ? "High Risk" : score >= 40 ? "Medium Risk" : "Low Risk";
+
+  const getMemoryColor = (result: string) =>
+    result === "MALICIOUS" ? "#f87171" : result === "BENIGN" ? "#4ade80" : "#9ca3af";
+
+  const getMemoryIcon = (result: string) =>
+    result === "MALICIOUS" ? "❌" : result === "BENIGN" ? "✅" : "ℹ️";
 
   return (
     <main style={{ minHeight: "100vh", background: "#0a0a0f", color: "white", padding: "2rem 1rem", fontFamily: "system-ui, sans-serif" }}>
@@ -258,6 +268,46 @@ export default function Home() {
                 <p style={{ color: "#f87171", fontWeight: "800", fontSize: "1.75rem", margin: 0 }}>{result.confidence_malicious}%</p>
               </div>
             </div>
+
+            {/* Memory Forensics Result */}
+            {result.memory_result && result.memory_result !== "not_scanned" && (
+              <div style={{
+                background: result.memory_result === "MALICIOUS" ? "#1f0a0a" : result.memory_result === "BENIGN" ? "#0a1f0a" : "#111118",
+                border: `1px solid ${result.memory_result === "MALICIOUS" ? "#7f1d1d" : result.memory_result === "BENIGN" ? "#14532d" : "#1f2937"}`,
+                borderRadius: "16px",
+                padding: "1.25rem",
+              }}>
+                <p style={{ color: "#9ca3af", fontWeight: "600", fontSize: "0.875rem", margin: "0 0 0.75rem" }}>
+                  🧠 Memory Forensics Analysis
+                </p>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <div>
+                    {result.memory_file_scanned && (
+                      <p style={{ color: "#6b7280", fontSize: "0.8rem", margin: "0 0 0.25rem" }}>
+                        File: {result.memory_file_scanned}
+                      </p>
+                    )}
+                    {result.memory_total_rows !== undefined && (
+                      <p style={{ color: "#9ca3af", fontSize: "0.875rem", margin: 0 }}>
+                        <span style={{ color: getMemoryColor(result.memory_result), fontWeight: "700" }}>
+                          {result.memory_malicious_rows}
+                        </span>
+                        <span style={{ color: "#6b7280" }}> / {result.memory_total_rows} rows flagged as malicious</span>
+                      </p>
+                    )}
+                    {result.memory_error && (
+                      <p style={{ color: "#f87171", fontSize: "0.8rem", margin: 0 }}>{result.memory_error}</p>
+                    )}
+                  </div>
+                  <div style={{ textAlign: "right" }}>
+                    <div style={{ fontSize: "1.75rem" }}>{getMemoryIcon(result.memory_result)}</div>
+                    <p style={{ color: getMemoryColor(result.memory_result), fontWeight: "700", margin: "0.25rem 0 0", fontSize: "0.95rem" }}>
+                      {result.memory_result}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
 
             {/* Dangerous Permissions */}
             {result.dangerous_permissions.length > 0 && (
